@@ -1,0 +1,74 @@
+name: Build web game
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      VER: 4.3-stable
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip the game
+        run: |
+          unzip -q EchoesOfTheLostKingdom_v2*.zip -d build
+          test -f build/echoes/project.godot
+
+      - name: Download Godot
+        run: |
+          BASE=https://github.com/godotengine/godot/releases/download/$VER
+          curl -fsSL -o godot.zip $BASE/Godot_v${VER}_linux.x86_64.zip
+          curl -fsSL -o templates.tpz $BASE/Godot_v${VER}_export_templates.tpz
+          unzip -q godot.zip
+          mv Godot_v${VER}_linux.x86_64 godot
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          unzip -q -j templates.tpz 'templates/web*' 'templates/version.txt' -d ~/.local/share/godot/export_templates/4.3.stable
+
+      - name: Check the game for errors
+        run: |
+          ./godot --headless --path build/echoes --import || true
+          ./godot --headless --path build/echoes --quit-after 300 2>&1 | tee run.log
+          if grep -E "SCRIPT ERROR|Parse Error" run.log; then exit 1; fi
+
+      - name: Export for web
+        run: |
+          cat > build/echoes/export_presets.cfg <<'CFG'
+          [preset.0]
+          name="Web"
+          platform="Web"
+          runnable=true
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path=""
+
+          [preset.0.options]
+          variant/thread_support=false
+          vram_texture_compression/for_desktop=true
+          vram_texture_compression/for_mobile=true
+          html/canvas_resize_policy=2
+          CFG
+          mkdir site
+          ./godot --headless --path build/echoes --export-release Web "$PWD/site/index.html"
+          test -f site/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4
